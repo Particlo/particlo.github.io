@@ -1,0 +1,580 @@
+<!doctype html>
+<html>
+
+<head>
+    <meta charset="utf-8">
+    <title>imageplays</title>
+</head>
+
+<body>
+    <script>
+
+    (() => {
+  // Core State
+  let image = null;
+  let KL = 2, HL = 3, KT = 0.4, HT = 0.9, KLMX = 10;
+  let U = 100;
+  let keys = "123456789a";
+  let K = [], H = [], userIndex = 0;
+  let roundId = 0;
+  let soundTimes = [];
+  let graphHistory = [];
+  let activeSlice = 0;
+
+  const positions = Array.from({ length: KLMX }, () => ({
+    x: Math.random(),
+    y: Math.random()
+  }));
+
+  const graphMaxTries = 30;
+  const graphHeight = 140;
+
+  // Page Style
+  Object.assign(document.body.style, {
+    backgroundColor: "#444",
+    color: "#fff",
+    fontFamily: "sans-serif",
+    margin: "0",
+    padding: "12px 0",
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "center"
+  });
+
+  // UI Helpers
+  const addLabel = text => {
+    const d = document.createElement("div");
+    d.textContent = text;
+    Object.assign(d.style, {
+      marginTop: "10px",
+      fontSize: "13px",
+      textAlign: "center"
+    });
+    document.body.appendChild(d);
+    return d;
+  };
+
+  const addFullSlider = (min, max, step, val, onInput) => {
+    const s = document.createElement("input");
+    Object.assign(s, { type: "range", min, max, step, value: val });
+    Object.assign(s.style, {
+      width: "100vw",
+      margin: "4px 0"
+    });
+    s.oninput = () => onInput(parseFloat(s.value));
+    document.body.appendChild(s);
+    return s;
+  };
+
+  // Sequence Squares
+  const sqContainer = document.createElement("div");
+  Object.assign(sqContainer.style, {
+    display: "flex",
+    justifyContent: "center",
+    flexWrap: "wrap",
+    gap: "8px",
+    margin: "10px 0"
+  });
+  document.body.appendChild(sqContainer);
+
+  let squares = [];
+
+  const renderSquares = () => {
+    sqContainer.innerHTML = "";
+    squares = Array.from({ length: HL }, () => {
+      const sq = document.createElement("div");
+      Object.assign(sq.style, {
+        width: "28px",
+        height: "28px",
+        backgroundColor: "#888",
+        borderRadius: "4px"
+      });
+      sqContainer.appendChild(sq);
+      return sq;
+    });
+  };
+
+  // Main Test Image
+  const testCanvas = document.createElement("canvas");
+  Object.assign(testCanvas.style, {
+    width: "100vw",
+    height: "180px",
+    objectFit: "contain",
+    display: "block",
+    margin: "6px 0"
+  });
+  document.body.appendChild(testCanvas);
+
+  const testCtx = testCanvas.getContext("2d");
+
+  const clearTestImage = () => {
+    testCtx.clearRect(0, 0, testCanvas.width, testCanvas.height);
+  };
+
+  const showSlice = index => {
+    clearTestImage();
+    if (!image || !K[index]) return;
+
+    const { x, y } = positions[index];
+
+    const sx = x * (image.width - U);
+    const sy = y * (image.height - U);
+
+    const size = 180;
+    const dpr = window.devicePixelRatio || 1;
+
+    testCanvas.width = size * dpr;
+    testCanvas.height = size * dpr;
+    testCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    testCtx.drawImage(
+      image,
+      sx, sy, U, U,
+      0, 0, size, size
+    );
+  };
+
+  // Performance Graph
+  const canvas = document.createElement("canvas");
+  Object.assign(canvas.style, {
+    width: "100vw",
+    height: `${graphHeight}px`,
+    display: "block",
+    backgroundColor: "#2c2c2c",
+    margin: "6px 0"
+  });
+  document.body.appendChild(canvas);
+
+  const ctx = canvas.getContext("2d");
+
+  const resetGraph = () => {
+    graphHistory = [];
+    renderGraph();
+  };
+
+  const renderGraph = () => {
+    const dpr = window.devicePixelRatio || 1;
+    const rect = canvas.getBoundingClientRect();
+
+    canvas.width = rect.width * dpr;
+    canvas.height = graphHeight * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const w = rect.width, h = graphHeight;
+    ctx.clearRect(0, 0, w, h);
+
+    ctx.strokeStyle = "#888";
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(0, h);
+    ctx.lineTo(w, h);
+    ctx.stroke();
+
+    if (!graphHistory.length) return;
+
+    const maxY = Math.max(...graphHistory, 0.1) * 1.2;
+
+    const average = graphHistory.reduce((sum, val) => sum + val, 0) / graphHistory.length;
+    const avgY = h - (average / maxY) * (h - 18);
+    ctx.strokeStyle = "#e74c3c";
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.moveTo(0, avgY);
+    ctx.lineTo(w, avgY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#e74c3c";
+    ctx.fillText(`Average: ${average.toFixed(2)} s`, 5, avgY - 5);
+
+    const stepX = w / Math.max(graphMaxTries - 1, 1);
+
+    ctx.fillStyle = "#fff";
+    ctx.font = "11px sans-serif";
+    ctx.fillText(`${maxY.toFixed(2)} s`, 5, 12);
+    ctx.fillText("0 s", 5, h - 5);
+
+    ctx.strokeStyle = "#3498db";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+
+    graphHistory.forEach((val, i) => {
+      const x = i * stepX;
+      const y = h - (val / maxY) * (h - 18);
+      if (!i) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+
+    ctx.stroke();
+
+    graphHistory.forEach((val, i) => {
+      ctx.fillStyle =
+        i === graphHistory.length - 1 ? "#e67e22" : "#fff";
+
+      ctx.beginPath();
+      ctx.arc(
+        i * stepX,
+        h - (val / maxY) * (h - 18),
+        4, 0, Math.PI * 2
+      );
+      ctx.fill();
+    });
+
+    ctx.fillStyle = "#fff";
+    ctx.fillText(
+      `Reaction time | Points: ${graphHistory.length}/${graphMaxTries}`,
+      5, 26
+    );
+  };
+
+  window.addEventListener("resize", renderGraph);
+
+  // Image Upload
+  const fileBtn = document.createElement("button");
+  fileBtn.textContent = "Upload Image File";
+
+  const resetBtn = document.createElement("button");
+  resetBtn.textContent = "Reset Image Slice Positions";
+
+  Object.assign(fileBtn.style, {
+    margin: "8px 0",
+    padding: "6px 14px",
+    cursor: "pointer"
+  });
+
+  Object.assign(resetBtn.style, {
+    margin: "4px 0 8px",
+    padding: "6px 14px",
+    cursor: "pointer"
+  });
+
+  const fileInput = document.createElement("input");
+  Object.assign(fileInput, {
+    type: "file",
+    accept: "image/*"
+  });
+  fileInput.style.display = "none";
+
+  fileBtn.onclick = () => fileInput.click();
+
+  resetBtn.onclick = () => {
+    positions.forEach(p => {
+      p.x = Math.random();
+      p.y = Math.random();
+    });
+    renderSelector();
+    startRound();
+  };
+
+  document.body.append(fileBtn, resetBtn, fileInput);
+
+  // KL Slider
+  const klLabel = addLabel(`Image Pool Size (KL): ${KL}`);
+
+  addFullSlider(2, KLMX, 1, KL, v => {
+    KL = v;
+    klLabel.textContent = `Image Pool Size (KL): ${KL}`;
+    updateK();
+    startRound();
+  });
+
+  // HL Slider
+  const hlLabel = addLabel(`Sequence Length (HL): ${HL}`);
+
+  addFullSlider(3, 20, 1, HL, v => {
+    HL = v;
+    hlLabel.textContent = `Sequence Length (HL): ${HL}`;
+    startRound();
+  });
+
+  // Image Slice Selector
+  addLabel("Select Active Image Slice:");
+
+  const buttonContainer = document.createElement("div");
+  Object.assign(buttonContainer.style, {
+    display: "flex",
+    justifyContent: "center",
+    gap: "8px",
+    width: "100vw",
+    margin: "6px 0"
+  });
+
+  const sliceButtons = [];
+
+  for (let i = 0; i < KLMX; i++) {
+    const btn = document.createElement("button");
+    btn.textContent = String(i + 1);
+
+    btn.onclick = () => {
+      activeSlice = i;
+      updateButtons();
+      renderSelector();
+    };
+
+    sliceButtons.push(btn);
+    buttonContainer.appendChild(btn);
+  }
+
+  document.body.appendChild(buttonContainer);
+
+  const updateButtons = () => {
+    sliceButtons.forEach((btn, i) => {
+      btn.style.backgroundColor =
+        i === activeSlice ? "#3498db" : "";
+      btn.style.color =
+        i === activeSlice ? "#fff" : "";
+    });
+  };
+
+  // Image Selector Canvas
+  const selectorCanvas = document.createElement("canvas");
+
+  Object.assign(selectorCanvas.style, {
+    width: "100vw",
+    display: "block",
+    margin: "4px 0",
+    cursor: "crosshair",
+    backgroundColor: "#333"
+  });
+
+  document.body.appendChild(selectorCanvas);
+
+  const selectorCtx = selectorCanvas.getContext("2d");
+
+  const renderSelector = () => {
+    if (!image) {
+      selectorCanvas.width = 0;
+      selectorCanvas.height = 0;
+      return;
+    }
+
+    const dpr = window.devicePixelRatio || 1;
+    const width = window.innerWidth;
+    const height = width * image.height / image.width;
+
+    selectorCanvas.width = width * dpr;
+    selectorCanvas.height = height * dpr;
+
+    selectorCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    selectorCtx.drawImage(image, 0, 0, width, height);
+
+    const scale = width / image.width;
+    const p = positions[activeSlice];
+
+    const x = p.x * (image.width - U) * scale;
+    const y = p.y * (image.height - U) * scale;
+    const size = U * scale;
+
+    selectorCtx.strokeStyle = "#ff3333";
+    selectorCtx.lineWidth = 2;
+    selectorCtx.strokeRect(x, y, size, size);
+  };
+
+  selectorCanvas.onclick = e => {
+    if (!image) return;
+
+    const rect = selectorCanvas.getBoundingClientRect();
+    const scale = image.width / rect.width;
+
+    const mx = (e.clientX - rect.left) * scale;
+    const my = (e.clientY - rect.top) * scale;
+
+    positions[activeSlice].x =
+      Math.max(0, Math.min(1,
+        (mx - U / 2) / (image.width - U || 1)
+      ));
+
+    positions[activeSlice].y =
+      Math.max(0, Math.min(1,
+        (my - U / 2) / (image.height - U || 1)
+      ));
+
+    renderSelector();
+  };
+
+  // U Slider
+  const uLabel = addLabel("Image Slice Size (U): 100 px");
+
+  let uSlider = addFullSlider(4, 100, 1, U, v => {
+    U = v;
+    uLabel.textContent = `Image Slice Size (U): ${U} px`;
+    renderSelector();
+    startRound();
+  });
+
+  const updateUSlider = () => {
+    if (!image) return;
+
+    const max = Math.min(image.width, image.height);
+    U = Math.min(U, max);
+
+    uSlider.max = max;
+    uSlider.min = Math.min(4, max);
+    uSlider.value = U;
+
+    uLabel.textContent = `Image Slice Size (U): ${U} px`;
+    renderSelector();
+  };
+
+  // KT Slider
+  const ktLabel = addLabel(`Image Duration (KT seconds): ${KT}`);
+
+  addFullSlider(0, 2, 0.05, KT, v => {
+    KT = v;
+    ktLabel.textContent = `Image Duration (KT seconds): ${KT}`;
+  });
+
+  // HT Slider
+  const htLabel = addLabel(`Gap Between Images (HT seconds): ${HT}`);
+
+  addFullSlider(0, 2, 0.05, HT, v => {
+    HT = v;
+    htLabel.textContent = `Gap Between Images (HT seconds): ${HT}`;
+  });
+
+  // Keyboard Mapping
+  addLabel("Keyboard Keys for Images in K (in order):");
+
+  const keyInput = document.createElement("input");
+  Object.assign(keyInput, {
+    type: "text",
+    value: keys
+  });
+
+  Object.assign(keyInput.style, {
+    textAlign: "center",
+    marginTop: "4px",
+    letterSpacing: "2px"
+  });
+
+  keyInput.oninput = () => {
+    keyInput.value = keyInput.value.replace(/[^\x21-\x7E]/g, "");
+    keys = keyInput.value;
+    updateK();
+  };
+
+  document.body.appendChild(keyInput);
+
+  // Image Pool
+  const updateK = () => {
+    K = Array.from({ length: KL }, (_, i) => ({
+      key: (keys[i] || "").toLowerCase()
+    }));
+  };
+
+  // Game Loop
+  const startRound = () => {
+    const id = ++roundId;
+
+    renderSquares();
+    clearTestImage();
+
+    userIndex = 0;
+    soundTimes = new Array(HL).fill(null);
+
+    if (!image || !K.length) return;
+
+    H = Array.from(
+      { length: HL },
+      () => Math.floor(Math.random() * KL)
+    );
+
+    H.forEach((kIdx, step) => {
+      const delay = step * (KT + HT);
+
+      setTimeout(() => {
+        if (id !== roundId) return;
+
+        showSlice(kIdx);
+        soundTimes[step] = performance.now() / 1000;
+
+        setTimeout(() => {
+          if (id === roundId) clearTestImage();
+        }, KT * 1000);
+
+      }, delay * 1000);
+    });
+  };
+
+  // File Loading
+  fileInput.onchange = e => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    const newImage = new Image();
+    newImage.onload = () => {
+      image = newImage;
+      updateUSlider();
+      updateK();
+      renderSelector();
+      startRound();
+    };
+
+    newImage.onerror = () => {
+      alert("Could not load this image.");
+    };
+
+    newImage.src = URL.createObjectURL(file);
+    fileInput.value = "";
+  };
+
+  // Keyboard Input
+  window.addEventListener("keydown", e => {
+    if (
+      document.activeElement === keyInput ||
+      !K.length ||
+      !image ||
+      userIndex >= HL
+    ) return;
+
+    const pressed = e.key.toLowerCase();
+    const kIdx = K.findIndex(item => item.key === pressed);
+
+    if (kIdx === -1) return;
+
+    const expected = H[userIndex];
+    const isMatch = kIdx === expected;
+
+    if (!isMatch) {
+      resetGraph();
+    } else {
+      const playedAt = soundTimes[userIndex];
+
+      if (playedAt !== null) {
+        const reactionTime =
+          performance.now() / 1000 - playedAt;
+
+        graphHistory.push(reactionTime);
+
+        if (graphHistory.length >= graphMaxTries) {
+          resetGraph();
+        } else {
+          renderGraph();
+        }
+      }
+    }
+
+    squares[userIndex].style.backgroundColor =
+      isMatch ? "#2ecc71" : "#e74c3c";
+
+    userIndex++;
+
+    if (userIndex === HL) {
+      const id = roundId;
+      setTimeout(() => {
+        if (id === roundId) startRound();
+      }, HT * 1000);
+    }
+  });
+
+  // Initialize
+  updateK();
+  updateButtons();
+  renderGraph();
+})();
+
+    
+    </script>
+</body>
+
+</html>
