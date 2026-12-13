@@ -2,7 +2,7 @@
 <html>
 <head>
     <meta charset="utf-8">
-    <title>simu</title>
+    <title>soundTOwavelet</title>
 </head>
 <body>
     <script>
@@ -201,7 +201,7 @@ fn render(@builtin(global_invocation_id) id3_3 : vec3<u32>)
     var _S13 : f32 = _S10.x;
     var sqz_0 : f32 = txr_0 / _S13 * (10.0f * _S13 / _S10.y) * (U_0.sliders_0.x * 16.0f) * (U_0.sliders_0.x * 16.0f);
     var lmt_0 : f32 = 2.5f * txr_0 * (U_0.sliders_0.x * 16.0f) / sqrt(stp_1);
-    var lvl_0 : f32 = floor((1.0f - _S12) * 9.0f);
+    var lvl_0 : f32 = floor((1.0f - _S12) * min(9.f,max(2.f,sqrt(U_0.sliders_0.x)/.5f*9.f)));
     var js_0 : f32 = pow(2.0f, lvl_0);
     var _S14 : u32 = id3_3.x;
     var _S15 : f32 = (f32(_S14) + U_0.timeV_0 / (_S13 * sqz_0) * _S13) * sqz_0;
@@ -459,6 +459,7 @@ start = function()
             let pre = slidersV[i];
             slidersV[i] = slidersE[i].value/res;
             if(i==audioSldID) soundMove();
+            if(i==wavstrSldID && slidersV[wavstrSldID]==0) slidersV[wavstrSldID] = .0001;
             if(i==wavstrSldID) screenZoom(slidersV[wavstrSldID]/pre);
         };
         if(i!=3) slddiv.appendChild(slidersE[i]);
