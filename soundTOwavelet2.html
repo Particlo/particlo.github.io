@@ -1,0 +1,1404 @@
+<!doctype html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>simu</title>
+</head>
+<body>
+    <script>
+gpuDev       = null;                  //gpu device
+audioCtx     = null;                  //audio context
+audioVol     = 1;                     //audio volume control
+audioFB      = null;                  //audio file buffer
+audioSldID   = 2;                     //audio slider id
+audioWUp     = false;                 //audio wavelet update
+audioFUp     = false;                 //audio file updated
+audioShowPos = 0;                     //audio showing position
+sndRt        = 48000;                 //sound frame sample rate
+sndCt        = 0;                     //sound frame time relative to AudioContext.currentTime
+sndTg        = .1;                    //sound frame generated every X seconds
+sndSu        = (sndTg*sndRt+1)|0;     //sound frame generated every X samples
+sndCh        = 2;                     //sound frame channels
+sndAct       = 0;                     //sound saved AudioContext.currentTime
+computeDZ    = Math.pow(2,30);        //size of gpu buffer for wateveruse 'myB'
+computeSZ    = 4*sndCh*sndSu;         //size of gpu buffer for sound 'sndB'
+uniformZ     = 16;                    //UniformStruct total elements
+timPre       = performance.now();     //time previously
+timNow       =-1;                     //time now
+timFrm       =-1;                     //time by frame
+wavstr       = 16;                    //wavelet stretch
+wavstrSldID  = 0;                     //wavelet stretch slider id
+audlvl       = 10;                    //audio levels octaves
+canvas       = null;
+myWGSL       = `
+#define thrd    (1<<5)                              //gpu threads
+#define sndz    (1<<20)                             //sound size per chunk
+#define lvlt    10                  //total levels
+#define fwd    (U.sliders.x*16.)    //width of gaussian
+#define blrz   .5f
+#define hsqr   512   //w=2*hsqr h=hsqr screen with sorted harmonies
+#repeat cmplvl lvlt blur count //it should be lvlt-1 instead of lvlt but whatever
+#pipeline_once noise cmplvl
+#pipeline1 render
+#pipeline2 render2
+#workgroup_count noise sndz/thrd 1 1
+#workgroup_count blur sndz/thrd 1 1
+#workgroup_count count 1 1 1
+
+struct UniformStruct_std140_0
+{
+    @align(16) mouse_0 : vec4<f32>,
+    @align(16) sliders_0 : vec4<f32>,
+    @align(16) timeS_0 : f32,
+    @align(4) timeV_0 : f32,
+    @align(8) sndFileZ_0 : i32,
+};
+
+@binding(0) @group(0) var<uniform> U_0 : UniformStruct_std140_0;
+@binding(1) @group(0) var<storage, read_write> B1_0 : array<vec2<f32>>;
+
+@binding(6) @group(0) var<storage, read_write> sndFile_0 : array<vec2<f32>>;
+
+struct Mada_std430_0
+{
+    @align(8) stp_0 : i32,
+    @align(8) col_0 : array<vec2<f32>, i32(4000000)>,
+};
+
+@binding(2) @group(0) var<storage, read_write> B2_0 : array<Mada_std430_0>;
+
+@binding(4) @group(0) var screen_0 : texture_storage_2d<rgba32float, read_write>;
+
+@compute
+@workgroup_size(32, 1, 1)
+fn noise(@builtin(global_invocation_id) id3_0 : vec3<u32>)
+{
+    var id1_0 : i32 = i32(id3_0.x);
+    var j_0 : i32 = id1_0;
+    for(;;)
+    {
+        if(j_0 < (U_0.sndFileZ_0))
+        {
+        }
+        else
+        {
+            break;
+        }
+        B1_0[j_0] = sndFile_0[j_0];
+        j_0 = j_0 + i32(1048576);
+    }
+    if(id1_0 == i32(0))
+    {
+        B2_0[i32(0)].stp_0 = i32(1);
+    }
+    return;
+}
+
+@compute
+@workgroup_size(32, 1, 1)
+fn blur(@builtin(global_invocation_id) id3_1 : vec3<u32>)
+{
+    var _S1 : i32 = B2_0[i32(0)].stp_0 * U_0.sndFileZ_0;
+    var _S2 : i32 = B2_0[i32(0)].stp_0 - i32(1);
+    var _S3 : i32 = _S2 * U_0.sndFileZ_0;
+    var _S4 : f32 = pow(2.0f, f32(_S2));
+    var j_1 : i32 = i32(id3_1.x);
+    for(;;)
+    {
+        if(j_1 < (U_0.sndFileZ_0))
+        {
+        }
+        else
+        {
+            break;
+        }
+        var _S5 : vec2<f32> = vec2<f32>(vec2<i32>(i32(0)));
+        var i_0 : f32 = -8.0f;
+        var et_0 : f32 = 0.0f;
+        var sm_0 : vec2<f32> = _S5;
+        for(;;)
+        {
+            if(i_0 <= 8.0f)
+            {
+            }
+            else
+            {
+                break;
+            }
+            var _S6 : i32 = (j_1 + i32(i_0 * _S4)) % U_0.sndFileZ_0;
+            var e_0 : f32 = 1.0f / exp(i_0 * i_0 * 0.5f * 0.5f);
+            var et_1 : f32 = et_0 + e_0;
+            var sm_1 : vec2<f32> = sm_0 + vec2<f32>(e_0) * B1_0[_S6 + _S3];
+            i_0 = i_0 + 1.0f;
+            et_0 = et_1;
+            sm_0 = sm_1;
+        }
+        var _S7 : i32 = j_1 % U_0.sndFileZ_0;
+        B1_0[_S7 + _S1] = sm_0 * vec2<f32>(0.5f) / vec2<f32>(sqrt(3.14159274101257324f));
+        j_1 = j_1 + i32(1048576);
+    }
+    return;
+}
+
+@compute
+@workgroup_size(1, 1, 1)
+fn count(@builtin(global_invocation_id) id3_2 : vec3<u32>)
+{
+    B2_0[i32(0)].stp_0 = B2_0[i32(0)].stp_0 + i32(1);
+    return;
+}
+
+fn wave2_0( x_0 : f32,  f1_0 : f32,  f2_0 : f32) -> vec2<f32>
+{
+    return cos(vec2<f32>((x_0 * f1_0 * f2_0 * 3.14159274101257324f)) - vec2<f32>(0.0f, 0.5f) * vec2<f32>(3.14159274101257324f)) / vec2<f32>(exp(x_0 * x_0 * f2_0 * f2_0 * f1_0 / (U_0.sliders_0.x * 16.0f) / (U_0.sliders_0.x * 16.0f)));
+}
+
+fn cmul_0( a_0 : vec2<f32>,  b_0 : vec2<f32>) -> vec2<f32>
+{
+    return a_0.xx * b_0.xy + a_0.yy * b_0.yx * vec2<f32>(-1.0f, 1.0f);
+}
+
+fn wowo_0( f_0 : f32) -> f32
+{
+    var _S8 : f32 = f_0 - floor(f_0);
+    var k_0 : f32 = -3.0f;
+    var s_0 : f32 = 0.0f;
+    for(;;)
+    {
+        if(k_0 <= 3.0f)
+        {
+        }
+        else
+        {
+            break;
+        }
+        var d_0 : f32 = k_0 - _S8;
+        var s_1 : f32 = s_0 + 1.0f / exp(39.47842025756835938f * d_0 * d_0);
+        k_0 = k_0 + 1.0f;
+        s_0 = s_1;
+    }
+    return s_0;
+}
+
+@compute
+@workgroup_size(8, 8, 1)
+fn render(@builtin(global_invocation_id) id3_3 : vec3<u32>)
+{
+    var width_0 : u32;
+    var height_0 : u32;
+    {var dim = textureDimensions((screen_0));((width_0)) = dim.x;((height_0)) = dim.y;};
+    var screenZ_0 : vec2<u32> = vec2<u32>(width_0, height_0);
+    var _S9 : vec2<u32> = id3_3.xy;
+    if((any((_S9 >= screenZ_0))))
+    {
+        return;
+    }
+    var _S10 : vec2<f32> = vec2<f32>(screenZ_0);
+    var txr_0 : f32 = pow(2.0f, 10.0f);
+    var _S11 : f32 = 1.0f / txr_0;
+    var _S12 : f32 = (vec2<f32>(_S9) / _S10).y;
+    var stp_1 : f32 = pow(2.0f, _S12 * 10.0f);
+    var _S13 : f32 = _S10.x;
+    var sqz_0 : f32 = txr_0 / _S13 * (10.0f * _S13 / _S10.y) * (U_0.sliders_0.x * 16.0f) * (U_0.sliders_0.x * 16.0f);
+    var lmt_0 : f32 = 2.5f * txr_0 * (U_0.sliders_0.x * 16.0f) / sqrt(stp_1);
+    var lvl_0 : f32 = floor((1.0f - _S12) * 9.0f);
+    var js_0 : f32 = pow(2.0f, lvl_0);
+    var _S14 : u32 = id3_3.x;
+    var _S15 : f32 = (f32(_S14) + U_0.timeV_0 / (_S13 * sqz_0) * _S13) * sqz_0;
+    var _S16 : vec2<f32> = vec2<f32>(vec2<i32>(i32(0)));
+    var j_2 : f32 = - floor(lmt_0 / js_0) * js_0;
+    var sm1_0 : vec2<f32> = _S16;
+    var sm2_0 : vec2<f32> = _S16;
+    for(;;)
+    {
+        if(j_2 < lmt_0)
+        {
+        }
+        else
+        {
+            break;
+        }
+        var wv_0 : vec2<f32> = wave2_0(j_2, stp_1, _S11);
+        const _S17 : vec2<f32> = vec2<f32>(1.0f, 0.0f);
+        var sm1_1 : vec2<f32> = sm1_0 + cmul_0(vec2<f32>(B1_0[clamp(i32(_S15 + j_2), i32(0), U_0.sndFileZ_0) + i32(lvl_0) * U_0.sndFileZ_0].x) * _S17, wv_0);
+        var sm2_1 : vec2<f32> = sm2_0 + cmul_0(vec2<f32>(B1_0[clamp(i32(_S15 + j_2), i32(0), U_0.sndFileZ_0) + i32(lvl_0) * U_0.sndFileZ_0].y) * _S17, wv_0);
+        j_2 = j_2 + js_0;
+        sm1_0 = sm1_1;
+        sm2_0 = sm2_1;
+    }
+    j_2 = 0.0f;
+    var edv_0 : f32 = 1.0f;
+    for(;;)
+    {
+        if(j_2 < lvl_0)
+        {
+        }
+        else
+        {
+            break;
+        }
+        var edv_1 : f32 = edv_0 * wowo_0(stp_1 * _S11 * 0.5f * pow(2.0f, j_2));
+        j_2 = j_2 + 1.0f;
+        edv_0 = edv_1;
+    }
+    B2_0[i32(0)].col_0[_S14 + id3_3.y * width_0] = vec2<f32>(length(sm1_0), length(sm2_0)) / vec2<f32>(10.0f) / vec2<f32>(edv_0) * vec2<f32>(js_0) * vec2<f32>(stp_1) * vec2<f32>(0.00999999977648258f);
+    return;
+}
+
+@compute
+@workgroup_size(8, 8, 1)
+fn render2(@builtin(global_invocation_id) id3_4 : vec3<u32>)
+{
+    var width_1 : u32;
+    var height_1 : u32;
+    {var dim = textureDimensions((screen_0));((width_1)) = dim.x;((height_1)) = dim.y;};
+    var screenZ_1 : vec2<u32> = vec2<u32>(width_1, height_1);
+    var _S18 : vec2<u32> = id3_4.xy;
+    if((any((_S18 >= screenZ_1))))
+    {
+        return;
+    }
+    var _S19 : vec2<f32> = vec2<f32>(screenZ_1);
+    var _S20 : f32 = _S19.x;
+    var mul_0 : f32 = 10.0f * _S20 / _S19.y;
+    textureStore((screen_0), (_S18), (vec4<f32>(0.0f, B2_0[i32(0)].col_0[id3_4.x + (height_1 - u32(1) - id3_4.y) * width_1], 0.0f) * vec4<f32>((1.0f + 8.0f / (0.80000001192092896f + abs(111.0f * mul_0 * ((vec2<f32>(_S18) / _S19).x - fract((U_0.timeS_0 - U_0.timeV_0) / (_S20 * (pow(2.0f, 10.0f) / _S20 * mul_0 * (U_0.sliders_0.x * 16.0f) * (U_0.sliders_0.x * 16.0f))))))))) * vec4<f32>(U_0.sliders_0.y)));
+    return;
+}
+`;
+
+start = function()
+{
+    screenHDR    = window.matchMedia('(dynamic-range: high)').matches;
+    //screenformat = navigator.gpu.getPreferredCanvasFormat();
+    //if(screenHDR) screenformat = "rgba16float"
+    screenformat = "rgba16float";
+    stateHDR = screenHDR;
+    
+    //compileWGSL();
+
+    document.body.style.backgroundColor = "#333333";
+    document.body.style.margin = "0px";
+
+    startbutton = inibutton();
+    document.body.appendChild(startbutton);
+
+    canvas = document.createElement("canvas");
+    canvas.style.width = "100%";
+    //canvas.style.zIndex = "1000";
+    //canvas.style.position = "absolute";
+    document.body.appendChild(canvas);
+    cnvsMouse = new Float64Array(4);//xy pixel positions left right click 0=off 1=on
+    screenMove = function(m){
+        let t = screenTOstrtch();
+        let f = audioShowPos - m/canvas.width*t/sndRt;
+        audioShowPos = f;
+        audioWUp = true;
+    };
+    canvas.addEventListener("mousemove", (e) => {
+        const rect = canvas.getBoundingClientRect();
+        let x = cnvsMouse[0];
+        cnvsMouse[0] = e.clientX - rect.left;
+        cnvsMouse[1] = e.clientY - rect.top; 
+        if(cnvsMouse[2]==1) screenMove(cnvsMouse[0]-x);
+    });
+    canvas.addEventListener("mousedown", (e) => {
+        const rect = canvas.getBoundingClientRect();
+        cnvsMouse[0] = e.clientX - rect.left;
+        cnvsMouse[1] = e.clientY - rect.top; 
+        if (e.button === 0) cnvsMouse[2] = 1; // left
+        if (e.button === 2) cnvsMouse[3] = 1; // right
+        if(audioCtx != null && audioFB != null)
+        {
+            let t = screenTOstrtch();
+            let f = audioShowPos + cnvsMouse[0]/canvas.width*t/sndRt;
+            slidersV[audioSldID] = Math.max(0,f)/audioFB.duration;
+            slidersE[audioSldID].value = String(Math.floor(slidersV[audioSldID] * Number(slidersE[audioSldID].max)));
+            soundMove();
+        }
+    });
+    canvas.addEventListener("mouseup", (e) => {
+        if (e.button === 0) cnvsMouse[2] = 0;
+        if (e.button === 2) cnvsMouse[3] = 0;
+    });
+    tochinitialDistance = 0;
+    tochgetDistance = function(touches){
+        return Math.hypot(
+            touches[0].clientX - touches[1].clientX,
+            touches[0].clientY - touches[1].clientY
+        );
+    }
+    canvas.addEventListener("touchstart", (e) => {
+        const rect = canvas.getBoundingClientRect();
+        cnvsMouse[0] = e.touches[0].clientX - rect.left;
+        cnvsMouse[1] = e.touches[0].clientY - rect.top; 
+        if(e.touches.length === 2) soundPlayPause();
+        if(e.touches.length === 2) tochinitialDistance = tochgetDistance(e.touches);
+        if(audioCtx != null && audioFB != null)
+        {
+            let t = screenTOstrtch();
+            let f = audioShowPos + cnvsMouse[0]/canvas.width*t/sndRt;
+            slidersV[audioSldID] = Math.max(0,f)/audioFB.duration;
+            slidersE[audioSldID].value = String(Math.floor(slidersV[audioSldID] * Number(slidersE[audioSldID].max)));
+            soundMove();
+        }
+    });
+    canvas.addEventListener("touchmove", (e) => {
+        let x = cnvsMouse[0];
+        const rect = canvas.getBoundingClientRect();
+        cnvsMouse[0] = e.touches[0].clientX - rect.left;
+        cnvsMouse[1] = e.touches[0].clientY - rect.top; 
+        screenMove(cnvsMouse[0]-x);
+        if(e.touches.length === 2){
+            e.preventDefault();
+            let z = tochgetDistance(e.touches) / tochinitialDistance;
+            screenZoom(z);
+        }
+    }, { passive: false });
+    document.addEventListener("pointerdown", (e) => {
+        let a = audioCtx == null;
+        iniWebAudio();
+        if(a){
+            audioBuffTOgpu(soundShowcase(sndRt));
+            if(startbutton != null) startbutton.remove();
+            startbutton = null;
+        }
+    });
+    document.addEventListener("keydown", (event) => {
+        if (event.code === "Space") soundPlayPause();
+    });
+    window.addEventListener("wheel", (event) => {
+        event.preventDefault();
+        let sensitivity = 0.0003;
+        let z = Math.exp(event.deltaY * sensitivity);
+        slidersV[wavstrSldID] *= z;
+        slidersE[wavstrSldID].value = String(Math.floor(slidersV[wavstrSldID] * Number(slidersE[wavstrSldID].max)));
+        screenZoom(z);
+    }, { passive: false });
+    
+    iniWebGPU();
+    //iniWebAudio();
+    
+    let butdiv = document.createElement("div");
+    butdiv.style.display = "flex";
+    //butdiv.style.gap     = "10px";
+    document.body.appendChild(butdiv);
+    ////button to enable sound
+    //buttSound = document.createElement("button");
+    //buttSound.style.flex = "1";
+    //buttSound.innerHTML      = "sound";
+    //buttSound.onclick        = function(){
+    //    iniWebAudio();
+    //    if(audioVol==0){audioVol=1;}
+    //    else           {audioVol=0;}
+    //    myGainNode.gain.value = audioVol;
+    //};
+    //butdiv.appendChild(buttSound);
+    //button to play pause
+    buttPlay = document.createElement("button");
+    buttPlay.style.flex = "1";
+    buttPlay.innerHTML      = "play pause [space key]";
+    buttPlay.onclick        = soundPlayPause;
+    butdiv.appendChild(buttPlay);
+    ////button to hdr
+    //flipHDR = function(){
+    //    if(!screenHDR) return
+    //    gpuDev.queue.onSubmittedWorkDone().then(() => {
+    //        stateHDR = !stateHDR;
+    //        context.unconfigure();
+    //        gpuDevCntxConf();
+    //    });
+    //};
+    //buttHDR = document.createElement("button");
+    //buttHDR.style.flex = "1";
+    //buttHDR.innerHTML      = "HDR";
+    //buttHDR.onclick        = flipHDR;
+    //butdiv.appendChild(buttHDR);
+    //load file
+    async function handleFile(file) {
+        if (!file) return;
+        const isAudio = file.type.startsWith("audio/") || /\.(mp3|wav|ogg|oga|opus|m4a|aac|flac|wma|aiff|weba|webm)$/i.test(file.name);
+        if (isAudio) {
+            iniWebAudio();
+            let buf = await audioCtx.decodeAudioData(await file.arrayBuffer());
+            audioBuffTOgpu(buf);
+        }
+    }
+    buttFile = document.createElement("input");
+    buttFile.style.flex = "1";
+    buttFile.type           = "file";
+    buttFile.accept         = "image/*,audio/*";
+    buttFile.onchange       = e => handleFile(e.target.files[0]);
+    butdiv.appendChild(buttFile);
+    // Whole-document drag and drop
+    document.addEventListener("dragover", e => {e.preventDefault();});
+    document.addEventListener(    "drop", e => {
+        e.preventDefault();
+        handleFile(e.dataTransfer.files[0]);
+    });
+
+    //sliders
+    let slddiv = document.createElement("div");
+    slddiv.style.display        = "flex";
+    slddiv.style.flexDirection  = "column";
+    slddiv.style.width          = "100%";
+    //slddiv.style.gap            = "0px";
+    document.body.appendChild(slddiv);
+    let res = Math.pow(2,16);
+    slidersV = new Float64Array([.3,.5,0,0]);
+    slidersE = new Array(slidersV.length);
+    for (let i = 0; i < slidersV.length; i++)
+    {
+        slidersE[i] = document.createElement("input");
+        //slidersE[i].style.position = "absolute";
+        //slidersE[i].style.margin   = "0";
+        slidersE[i].type           = "range";
+        slidersE[i].min            = "0";
+        slidersE[i].max            = String(res);
+        slidersE[i].value          = String(res*slidersV[i]);
+        slidersE[i].oninput        = function(){
+            let pre = slidersV[i];
+            slidersV[i] = slidersE[i].value/res;
+            if(i==audioSldID) soundMove();
+            if(i==wavstrSldID) screenZoom(slidersV[wavstrSldID]/pre);
+        };
+        if(i!=3) slddiv.appendChild(slidersE[i]);
+    }
+
+    let adjustElements = function(event) {
+        let w  = window.innerWidth;
+        let h  = window.innerHeight;
+        let w2 = (w*1.0)|0;
+        let h2 = (h*.9)|0;
+
+        //canvas.style.top      = "0px";
+        //canvas.style.left     = "0px";
+        //canvas.style.width    = w2.toString()+"px";
+        canvas.style.height   = h2.toString()+"px";
+        canvas.width          = w2;
+        canvas.height         = h2;
+
+        //for (let i = 0; i < slidersV.length; i++)
+        //{
+        //    slidersE[i].style.left   = "0px";
+        //    slidersE[i].style.right  = "0px";
+        //    slidersE[i].style.width  = "100%";
+        //    slidersE[i].style.top    = (h2+33+25*i).toString()+"px";
+        //}
+        //let buttWdt = (w*.3)|0;
+        //let buttCnt = 0;
+
+        ////buttSound.style.top      = h2+"px";
+        ////buttSound.style.left     = buttWdt*buttCnt+"px";  buttCnt++;
+        ////buttSound.style.width    = buttWdt+"px";
+        ////buttSound.style.height   = "20px";
+
+        //buttPlay.style.top      = h2+"px";
+        //buttPlay.style.left     = buttWdt*buttCnt+"px";  buttCnt++;
+        //buttPlay.style.width    = buttWdt+"px";
+        //buttPlay.style.height   = "20px";
+
+        ////buttHDR.style.top      = h2+"px";
+        ////buttHDR.style.left     = buttWdt*buttCnt+"px";  buttCnt++;
+        ////buttHDR.style.width    = buttWdt+"px";
+        ////buttHDR.style.height   = "20px";
+
+        //buttFile.style.top      = h2+"px";
+        //buttFile.style.left     = buttWdt*buttCnt+"px";  buttCnt++;
+        ////buttFile.style.width    = buttWdt+"px";
+        //buttFile.style.height   = "20px";
+
+        audioWUp = true;
+    };
+
+    window.onresize = adjustElements;
+    adjustElements();
+
+};
+window.onload = start;  
+iniWebGPU = function()
+{
+    navigator.gpu.requestAdapter()
+    .then(adapter => {
+        computeDZ = adapter.limits.maxStorageBufferBindingSize;
+        console.log("maxStorageBufferBindingSize "+computeDZ);
+        return adapter.requestDevice({
+            requiredFeatures : ['bgra8unorm-storage'],
+            requiredLimits   : {
+                maxBufferSize                  : adapter.limits.maxBufferSize,
+                maxStorageBufferBindingSize    : adapter.limits.maxStorageBufferBindingSize,
+                maxComputeWorkgroupStorageSize : adapter.limits.maxComputeWorkgroupStorageSize,
+            }
+        });
+    })
+    .then(device  => iniWebGPU2(device));
+};
+iniWebGPU2 = function(device)
+{
+    gpuDev = device;
+    context = canvas.getContext('webgpu');
+
+    gpuDevCntxConf = function(){
+        context.configure({
+            device: gpuDev,
+            //format: presentationFormat,
+            format: screenformat,
+            toneMapping: { mode: stateHDR ? "extended" : "standard" },
+            colorSpace: "srgb", // display-p3  srgb
+            usage: GPUTextureUsage.STORAGE_BINDING,
+            //alphaMode: "premultiplied",
+        });
+    };
+    gpuDevCntxConf();
+    
+    //iniBindPipeWithScreenFormat = function(){
+        bindGroupLayout0 = gpuDev.createBindGroupLayout({
+            entries: [
+                {
+                    binding: 0,
+                    visibility: GPUShaderStage.COMPUTE,
+                    buffer: { type: 'uniform', },
+                },
+                {
+                    binding: 1,
+                    visibility: GPUShaderStage.COMPUTE,
+                    buffer: { type: 'storage', },
+                },
+                {
+                    binding: 2,
+                    visibility: GPUShaderStage.COMPUTE,
+                    buffer: { type: 'storage', },
+                },
+                {
+                    binding: 3,
+                    visibility: GPUShaderStage.COMPUTE,
+                    buffer: { type: 'storage', },
+                },
+                {
+                    binding: 4,
+                    visibility: GPUShaderStage.COMPUTE,
+                    storageTexture: { 
+                        format : screenformat,//bgra8unorm  rgba8unorm  rgba16float
+                        access : "write-only",
+                        viewDimension : "2d",
+                    },
+                },
+                {
+                    binding: 5,
+                    visibility: GPUShaderStage.COMPUTE,
+                    texture: {
+                        sampleType: "float",
+                        viewDimension: "2d",
+                    },
+                },
+                {
+                    binding: 6,
+                    visibility: GPUShaderStage.COMPUTE,
+                    buffer: { type: 'storage', },
+                },
+            ],
+        });
+        pipelineLayout = gpuDev.createPipelineLayout({bindGroupLayouts: [bindGroupLayout0],})
+    //};
+    //iniBindPipeWithScreenFormat();
+
+    buffGPUuniform = gpuDev.createBuffer({
+        size: uniformZ * 4,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.UNIFORM,
+        mappedAtCreation: false,
+    });
+    buffGPUcompute = new Array(2);
+    buffGPUcompute[0] = gpuDev.createBuffer({
+        size: computeDZ,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+        mappedAtCreation: false,
+    });
+    buffGPUcompute[1] = gpuDev.createBuffer({
+        size: computeDZ,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+        mappedAtCreation: false,
+    });
+    buffGPUsoundSRC = gpuDev.createBuffer({
+        size: computeSZ,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+        mappedAtCreation: false,
+    });
+    buffGPUsoundDSTmaped = false;
+    buffGPUsoundDST = gpuDev.createBuffer({
+        size: computeSZ,
+        usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+    });
+    buffGPUsoundFilesize = 1<<8;
+    buffGPUsoundFile = gpuDev.createBuffer({
+        size: buffGPUsoundFilesize,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+        mappedAtCreation: false,
+    });
+    textureFile = gpuDev.createTexture({
+        size: [8,8,1],
+        format: "rgba8unorm",
+        usage: GPUTextureUsage.RENDER_ATTACHMENT |
+               GPUTextureUsage.TEXTURE_BINDING   |
+               GPUTextureUsage.COPY_DST
+    });
+    textureFileView = textureFile.createView();
+
+    computeBufDump        = new Uint32Array(4);
+    computePipelines1ByID = new Array(0);
+    computePipelines2ByID = new Array(0);
+    computePipelinesOByID = new Array(0);
+    compileWGSL();
+
+    requestAnimationFrame(() => render(2));
+};
+computeEquations = function(str,eqlmt){
+    //remove comments
+    str = str.replace(/\/\/.*|\/\*.*?\*\//g, "");
+    // 1. Validate: Allow only digits, whitespace, and specific operators
+    if (/[^0-9+\-*/%&|^~()<>\s]/.test(str)) return [];
+    // 2. Tokenize
+    const tokens = str.match(/\d+|<<|>>|[+\-*/%&|^~()]/g);
+    if (!tokens) return [];
+    // 3. Solver Function (Shunting-yard with Unary support)
+    const solve = (eqTokens) => {
+        if (!eqTokens.length) return 0;
+        const ops = {
+            'u-': a => -a, '~': a => ~a,
+            '*': (a, b) => a * b, '/': (a, b) => (a / b) | 0, '%': (a, b) => a % b,
+            '+': (a, b) => a + b, '-': (a, b) => a - b,
+            '<<': (a, b) => a << b, '>>': (a, b) => a >> b,
+            '&': (a, b) => a & b, '^': (a, b) => a ^ b, '|': (a, b) => a | b
+        };
+        const prec = { 
+            'u-': 6, '~': 6, 
+            '*': 5, '/': 5, '%': 5, 
+            '+': 4, '-': 4, 
+            '<<': 3, '>>': 3, 
+            '&': 2, '^': 1, '|': 0 
+        };
+        const values = [];
+        const opStack = [];
+        let expectOp = true; // Used strictly inside solve for Unary detection
+        const applyOp = () => {
+            const op = opStack.pop();
+            const fn = ops[op];
+            if (op === 'u-' || op === '~') {
+                values.push(fn(values.pop()));
+            } else {
+                const b = values.pop();
+                const a = values.pop();
+                values.push(fn(a, b));
+            }
+        };
+        for (const token of eqTokens) {
+            if (/\d/.test(token)) {
+                values.push(parseInt(token, 10));
+                expectOp = false;
+            } else if (token === '(') {
+                opStack.push(token);
+                expectOp = true;
+            } else if (token === ')') {
+                while (opStack.length && opStack[opStack.length - 1] !== '(') applyOp();
+                opStack.pop();
+                expectOp = false;
+            } else {
+                let currentOp = token;
+                // Detect Unary Minus
+                if (expectOp && token === '-') currentOp = 'u-';
+
+                while (
+                    opStack.length && 
+                    opStack[opStack.length - 1] !== '(' && 
+                    prec[opStack[opStack.length - 1]] >= prec[currentOp]
+                ) {
+                    // Right-associative unary ops do not pop equal precedence
+                    if (currentOp === 'u-' || currentOp === '~') break;
+                    applyOp();
+                }
+                opStack.push(currentOp);
+                expectOp = true;
+            }
+        }
+        while (opStack.length) applyOp();
+        return values[0];
+    };
+    // 4. Split tokens into individual equations
+    const results = [];
+    let currentEq = [];
+    let expectOperand = true; // Tracks if the previous token ended an expression
+    for (const t of tokens) {
+        const isNum = /^\d+$/.test(t);
+        const isOpen = t === '(';
+        const isUnaryPrefix = t === '~'; // ~ is always start of a value, unlike -
+        // Split condition: We don't expect an operand (we just finished a value), 
+        // but the current token starts a new value (Number, Open Paren, or ~).
+        // Note: '-' is not a split trigger because "5 - 2" is valid binary math.
+        if (!expectOperand && (isNum || isOpen || isUnaryPrefix)) {
+            results.push(solve(currentEq));
+            if(results.length==eqlmt){return results;}
+            currentEq = [];
+            expectOperand = true; // Reset state for new equation
+        }
+        currentEq.push(t);
+        // Update state
+        if (isNum || t === ')') {
+            expectOperand = false; // We have a value
+        } else {
+            expectOperand = true; // We have an operator or '('
+        }
+    }
+    if (currentEq.length) results.push(solve(currentEq));
+    console.log(str);
+    console.log(results);
+    return results;
+};
+compileWGSL = function()
+{
+    if(gpuDev==null) return
+
+    //filterLineshashtag = function(str){return str.split('\n').filter(line => /^\s*#/.test(line)).join('\n');};
+    //console.log(filterLineshashtag(myWGSL));
+    
+    //apply #define
+    {
+        let lines = myWGSL.split(/\r?\n/);
+        let defines = {}; 
+        let processedLines = lines.map((line, index) => {
+            let tempLine = line;
+            // 1. ALWAYS try to replace known keys in the current line first
+            // This turns "#define b a" into "#define b 123" if 'a' is known
+            let keys = Object.keys(defines).sort((a, b) => b.length - a.length);
+            for (let key of keys) {
+                let val = defines[key];
+                let regex = new RegExp(`\\b${key}\\b`, "g");
+                tempLine = tempLine.replace(regex, val);
+            }
+            // 2. AFTER replacement, check if this line is a new #define
+            // We use tempLine (the replaced version) to extract the value
+            let startsWith = /^\s*#define\b/.test(line);
+            //let match      = /^\s*#define\s+(\w+)\s+(.*?)(?:\s*\/\/.*)?$/.exec(tempLine);
+            let match      = /^\s*#define\s+([\w.]+)\s+(.*?)(?:\s*\/\/.*)?$/.exec(tempLine);
+            if (match) {
+                let key = match[1];
+                let val = match[2].trim();
+                defines[key] = val; // Store the resolved value
+            }
+            if(!match && startsWith){
+            }
+            return tempLine;
+        });
+        myWGSL = processedLines.join("\n");
+    }
+    //extract #workgroup_count
+    let computeDWGsizesMap = {};
+    {
+        console.log("#workgroup_count");
+        let lines = myWGSL.split(/\r?\n/);
+        for (let i = 0; i < lines.length; i++) {
+            let line = lines[i];
+            let startsWith =            /^\s*#workgroup_count\b/.test(line);
+            let match      = line.match(/^\s*#workgroup_count\s+(\S+)\s+(.+)$/);
+            if(match){
+                var rs = computeEquations(match[2],3);
+                if(rs.length==0 || !rs.every(n => n > 0)){match = false;}
+                if(rs.length==1) rs.push(1);
+                if(rs.length==2) rs.push(1);
+                if(match) computeDWGsizesMap[match[1]] = rs;
+            }
+            //let match      = line.match(/^\s*#workgroup_count\s+(\S+)\s+([1-9]\d*)\s+([1-9]\d*)\s+([1-9]\d*)\s*$/);
+            //if(match){
+            //    computeDWGsizesMap[match[1]] = [match[2], match[3], match[4]];
+            //}
+            if(!match && startsWith){
+            }
+        }
+    }
+    //extract #pipeline #pipeline_once and apply #repeat to them
+    let myPipeline1  = new Array(0);
+    let myPipeline2  = new Array(0);
+    let myPipelineO  = new Array(0);
+    {
+        let myPipelineS1 = "";
+        let myPipelineS2 = "";
+        let myPipelineSO = "";
+        let match1 = myWGSL.match(/^\s*#pipeline1\s+(.+)$/m);
+        let match2 = myWGSL.match(/^\s*#pipeline2\s+(.+)$/m);
+        let matchO = myWGSL.match(/^\s*#pipeline_once\s+(.+)$/m);
+        if (match1) {myPipelineS1 = match1[1].replace(/\/\/.*|\/\*.*?\*\//g, "");}//remove comments
+        if (match2) {myPipelineS2 = match2[1].replace(/\/\/.*|\/\*.*?\*\//g, "");}//remove comments
+        if (matchO) {myPipelineSO = matchO[1].replace(/\/\/.*|\/\*.*?\*\//g, "");}
+        let rules  = [];
+        let lines  = myWGSL.split('\n');
+        for (let i = 0; i < lines.length; i++){
+            let line = lines[i];
+            //regex #repeat (keyword) (count) (text)
+            let startsWith =       /^\s*#repeat\b/.test(line);
+            let match = line.match(/^\s*#repeat\s+(\S+)\s+(\d+)\s+(.+)$/);
+            if(match){
+                let keyword = match[1];
+                let count   = parseInt(match[2], 10);
+                let text    = match[3];
+                rules.push({
+                    keyword: keyword,
+                    replacement: Array(count).fill(text).join(' ')
+                });
+            }
+            if(!match && startsWith){}
+        }
+        if(myPipelineS1.length != 0)
+        {
+            for(let rule of rules){myPipelineS1 = myPipelineS1.split(rule.keyword).join(rule.replacement);}
+            myPipeline1 = myPipelineS1.trim().split(/\s+/);
+        }
+        if(myPipelineS2.length != 0)
+        {
+            for(let rule of rules){myPipelineS2 = myPipelineS2.split(rule.keyword).join(rule.replacement);}
+            myPipeline2 = myPipelineS2.trim().split(/\s+/);
+        }
+        if(myPipelineSO.length != 0)
+        {
+            for(let rule of rules){myPipelineSO = myPipelineSO.split(rule.keyword).join(rule.replacement);}
+            myPipelineO = myPipelineSO.trim().split(/\s+/);
+        }
+    }
+    //extract #dump
+    let myDump = new Uint32Array(4);
+    {
+        console.log("#dump");
+        let match1 = myWGSL.match(/^\s*#dump\s+(.+)$/m);
+        let match2 = myWGSL.match(/^\s*#dump\b.*$/m);
+        if (match1) {
+            
+            var rs = computeEquations(match1[1],4);
+            if(rs.length!=4 || !rs.every(n => n >= 0)){match1 = false;}
+            if(match1){
+                myDump[0] = rs[0]; //buffer ID
+                myDump[1] = rs[1]; //offset
+                myDump[2] = rs[2]; //size
+                myDump[3] = rs[3]; //frame
+            }
+        }
+        if(!match1 && match2){
+            let i = myWGSL.slice(0, match2.index).split('\n').length;
+        }
+    }
+    //comment lines starting with #
+    //let myWGSL2 = myWGSL .replace(/^(\s*)(#workgroup_count.*)$/gm, "$1//$2");
+    //    myWGSL2 = myWGSL2.replace(/^(\s*)(#pipeline_once.*)$/gm, "$1//$2");
+    //    myWGSL2 = myWGSL2.replace(/^(\s*)(#pipeline.*)$/gm, "$1//$2");
+    //    myWGSL2 = myWGSL2.replace(/^(\s*)(#repeat.*)$/gm, "$1//$2");
+    //    myWGSL2 = myWGSL2.replace(/^(\s*)(#define.*)$/gm, "$1//$2");
+    let screnstr = "screen_0 : texture_storage_2d<REPLACESCREENFORMAT, write>";
+        screnstr = screnstr.replace("REPLACESCREENFORMAT", screenformat);
+
+    let myWGSL2 = myWGSL.replace(/^(\s*)(#.*)$/gm, "$1//$2");
+        //myWGSL2 = slangToWGSLorCUDA(myWGSL2,0);
+        //myWGSL2 = myWGSL2.replace("screen_0 : texture_storage_2d<rgba32float, read_write>", screnstr);
+
+    if(true){
+        //const result = slangToWGSLorCUDA(myWGSL2,0);
+        //console.log(result.code);
+
+        //if (result.success) {
+            //console.log(slangToWGSLorCUDA(myWGSL2,1).code);
+            //myWGSL2 = result.code;
+            myWGSL2 = myWGSL2.replace("screen_0 : texture_storage_2d<rgba32float, read_write>", screnstr);
+        //}
+        //else{return;}
+    }
+
+    //extract @compute funtions
+    let computeFnames   = [];
+    let computeWGsizes2 = [];
+    {
+        // dotall so "." spans newlines; lazy capture so we reach the ")" before "fn"
+        const regex = /@compute\s+@workgroup_size\s*\((.*?)\)\s*fn\s+(\w+)/gs;
+        let match;
+        while ((match = regex.exec(myWGSL2)) !== null) {
+            const args = match[1].split(',').map(n => computeEquations(n.trim(), 1)[0]);
+            computeWGsizes2.push(new Int32Array([
+                args[0],
+                args[1] ?? 1,
+                args[2] ?? 1
+            ]));
+            computeFnames.push(match[2]);
+        }
+    }
+
+    let myShader = gpuDev.createShaderModule({ code: myWGSL2 });
+    myShader.getCompilationInfo().then((info) => {
+        //get wgsl errors/warnings asynchronously
+        info.messages.forEach((msg) => {
+        });
+        //fatal errors
+        let hasFatalError = info.messages.some(msg => msg.type === 'error');
+        if(hasFatalError) {return;}
+        let pipelinePromises = computeFnames.map(fname => 
+            gpuDev.createComputePipelineAsync({
+                layout: pipelineLayout,
+                compute: {
+                    module: myShader,
+                    entryPoint: fname,
+                },
+            })
+        );
+        Promise.all(pipelinePromises)
+            .then(newPipelines => {
+                timNow = -1; timFrm = -1;
+                computePipelines      = newPipelines;
+                computePipelines1ByID = myPipeline1.map(name => computeFnames.indexOf(name)).filter(index => index !== -1);
+                computePipelines2ByID = myPipeline2.map(name => computeFnames.indexOf(name)).filter(index => index !== -1);
+                computePipelinesOByID = myPipelineO.map(name => computeFnames.indexOf(name)).filter(index => index !== -1);
+                computeWGsizes        = computeWGsizes2;
+                computeDWGsizes       = computeFnames.map(name => computeDWGsizesMap[name] || [0,0,0]);
+                computeBufDump        = myDump;
+                //if(myPipeline.length==0){ shader has no #pipeline
+                //    computePipelinesByID = new Array(computeFnames.length);
+                //    for(let i=0; i<computeFnames.length; i++){computePipelinesByID[i] = i;}
+                //}
+                //console.log("All pipelines updated");
+            })
+            .catch(err => {
+                //console.error("Pipeline compilation failed", err);
+            });
+    });
+
+};
+iniWebAudio = function()
+{
+    if(audioCtx != null){return;}
+
+    audioCtx   = new window.AudioContext();
+    sndCt      = Math.floor(audioCtx.currentTime / sndTg + 1) * sndTg;
+    myGainNode = audioCtx.createGain();
+    myGainNode.gain.value = audioVol;
+    myGainNode.connect(audioCtx.destination);
+    //play random sound because some browsers
+    //lock AudioContext.currentTime till any sound is played
+    let z  = ((sndRt * .07)|0) + 1;
+    let sb = audioCtx.createBuffer(sndCh, z, sndRt);
+    for(let i = 0; i<sndCh; i++)
+    {
+        let d = sb.getChannelData(i);
+        for(let j = 0; j < z; ++j)
+        {
+            d[j] = (Math.random()*2-1)*.1;
+        }
+    }
+    myAudioNode         = audioCtx.createBufferSource();
+    myAudioNode.onended = function(){this.disconnect(); myAudioNode = null;};
+    myAudioNode.buffer  = sb;
+    myAudioNode.connect(myGainNode);
+    myAudioNode.start();
+};
+audioBuffTOgpu = function(buf){
+    audioFB = buf;
+    let soundData = new Float32Array(audioFB.length * 2);
+    let ch0 = audioFB.getChannelData(0);
+    let ch1 = audioFB.numberOfChannels > 1 ? audioFB.getChannelData(1) : null;
+    for(i=0; i<audioFB.length; i++)
+    {
+        soundData[i*2+0] = ch0[i];
+        soundData[i*2+1] = ch1 ? ch1[i] : 0.0;
+    }
+    buffGPUsoundFile?.destroy();
+    buffGPUsoundFilesize = Math.max(8, soundData.byteLength);
+    buffGPUsoundFile = gpuDev.createBuffer({
+        size: buffGPUsoundFilesize,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
+        mappedAtCreation: false,
+    });
+    gpuDev.queue.writeBuffer(buffGPUsoundFile, 0, soundData);
+    audioFUp = true;
+    audioWUp = true;
+    slidersV[audioSldID] = 0;
+    slidersE[audioSldID].value = String(Math.floor(slidersV[audioSldID] * Number(slidersE[audioSldID].max)));
+    if(myAudioNode != null)
+    {
+        myAudioNode.onended = null;
+        myAudioNode.stop();
+        myAudioNode.disconnect();
+        myAudioNode = null;
+    }
+    soundPlayPause();
+};
+soundPlayPause = function()
+{
+    if(audioFB==null) return;
+    if(myAudioNode == null)
+    {
+        let ofs = slidersV[audioSldID]*audioFB.duration;
+        myGainNode.gain.value = audioVol;
+        myAudioNode         = audioCtx.createBufferSource();
+        myAudioNode.onended = function(){this.disconnect(); myAudioNode = null;};
+        myAudioNode.buffer  = audioFB;
+        myAudioNode.connect(myGainNode);
+        myAudioNode.start(0, ofs);
+        sndAct = audioCtx.currentTime - ofs;
+    }
+    else
+    {
+        myAudioNode.stop();
+        slidersV[audioSldID] = (audioCtx.currentTime - sndAct)/audioFB.duration;
+        slidersV[audioSldID] = Math.min(1, slidersV[audioSldID]);
+        slidersE[audioSldID].value = String(Math.floor(slidersV[audioSldID] * Number(slidersE[audioSldID].max)));
+    }
+};
+soundMove = function()
+{
+    if(audioFB==null) return;
+    if(myAudioNode == null) return;
+    
+    myAudioNode.onended = null;
+    myAudioNode.stop();
+    myAudioNode.disconnect();
+
+    let ofs = slidersV[audioSldID]*audioFB.duration;
+    myGainNode.gain.value = audioVol;
+    myAudioNode         = audioCtx.createBufferSource();
+    myAudioNode.onended = function(){this.disconnect(); myAudioNode = null;};
+    myAudioNode.buffer  = audioFB;
+    myAudioNode.connect(myGainNode);
+    myAudioNode.start(0, ofs);
+    sndAct = audioCtx.currentTime - ofs;
+};
+soundShowcase = function(sndrt) {
+    let chan = 2;
+    let time = 8;
+    let len = sndrt * time;
+    let sb = audioCtx.createBuffer(chan, len, sndrt);
+    let L = sb.getChannelData(0);
+    let R = sb.getChannelData(1);
+    let TWO_PI = Math.PI * 2;
+
+    let mix = (idx, l, r) => {
+        if (idx >= 0 && idx < len) { L[idx] += l; R[idx] += r; }
+    };
+
+    // 1. WARM SUB-BASS & VELVET WIND NOISE (Interlaced at 0.0s & 4.0s)
+    let addSubWind = (startSec, durSec) => {
+        let start = (startSec * sndrt) | 0;
+        let dur = (durSec * sndrt) | 0;
+        let p = 0, lp1 = 0, lp2 = 0, lp3 = 0;
+        for (let i = 0; i < dur; i++) {
+            let t = i / dur;
+            let env = Math.sin(Math.PI * t);
+            let freq = 45 + 65 * Math.sin(Math.PI * t);
+            p += (TWO_PI * freq) / sndrt;
+            let sub = Math.sin(p) * 0.35 * env;
+
+            let w = Math.random() * 2 - 1;
+            lp1 += 0.01 * (w - lp1);
+            lp2 += 0.01 * (lp1 - lp2);
+            lp3 += 0.01 * (lp2 - lp3);
+            let breeze = lp3 * 1.8 * env;
+
+            mix(start + i, sub + breeze * 0.8, sub + breeze * 1.2);
+        }
+    };
+    addSubWind(0.0, 3.2);
+    addSubWind(4.2, 3.5);
+
+    // 2. WARM KARPLUS-STRONG ACOUSTIC PLUCKS (Interlaced throughout)
+    let pluck = (startSec, freq, pan) => {
+        let start = (startSec * sndrt) | 0;
+        let N = Math.round(sndrt / freq);
+        let ring = new Float32Array(N);
+        let prev = 0;
+        for (let i = 0; i < N; i++) {
+            prev = 0.7 * prev + 0.3 * (Math.random() * 2 - 1);
+            ring[i] = prev;
+        }
+        let ptr = 0, dur = (sndrt * 1.6) | 0;
+        for (let i = 0; i < dur; i++) {
+            let next = (ptr + 1) % N;
+            let out = ring[ptr];
+            ring[ptr] = 0.992 * 0.5 * (out + ring[next]);
+            ptr = next;
+            mix(start + i, out * (1 - pan) * 0.5, out * pan * 0.5);
+        }
+    };
+    [
+        [0.4, 130.81, 0.2], [1.2, 196.00, 0.8], [2.4, 246.94, 0.3],
+        [3.6, 293.66, 0.7], [4.8, 392.00, 0.25], [6.0, 493.88, 0.75]
+    ].forEach(([t, f, p]) => pluck(t, f, p));
+
+    // 3. PWM (PULSE-WIDTH MODULATION) WARM ANALOG PAD (Interlaced at 1.0s & 4.5s)
+    let addPwmPad = (startSec, durSec, freq) => {
+        let start = (startSec * sndrt) | 0;
+        let dur = (durSec * sndrt) | 0;
+        let phase = 0, lfo = 0, lpL = 0, lpR = 0;
+        for (let i = 0; i < dur; i++) {
+            let t = i / dur;
+            let env = Math.sin(Math.PI * t) * 0.18;
+            phase = (phase + freq / sndrt) % 1;
+            lfo += (TWO_PI * 1.8) / sndrt;
+
+            let pwL = 0.5 + 0.35 * Math.sin(lfo);
+            let pwR = 0.5 + 0.35 * Math.cos(lfo);
+            let rawL = phase < pwL ? 1 : -1;
+            let rawR = phase < pwR ? 1 : -1;
+
+            lpL += 0.04 * (rawL - lpL);
+            lpR += 0.04 * (rawR - lpR);
+            mix(start + i, lpL * env, lpR * env);
+        }
+    };
+    addPwmPad(1.0, 3.0, 164.81);
+    addPwmPad(4.5, 3.2, 196.00);
+
+    // 4. GENTLE FM ELECTRIC PIANO CHIMES (Interlaced throughout)
+    let fmChime = (startSec, carrier, pan) => {
+        let start = (startSec * sndrt) | 0;
+        let dur = (sndrt * 1.5) | 0;
+        let cP = 0, mP = 0;
+        for (let i = 0; i < dur; i++) {
+            let t = i / sndrt;
+            let env = Math.sin(Math.min(1, t * 30) * Math.PI * 0.5) * Math.exp(-t * 2.8);
+            let modIdx = 0.8 * Math.exp(-t * 5);
+            mP += (TWO_PI * carrier * 2) / sndrt;
+            cP += (TWO_PI * carrier + Math.sin(mP) * modIdx * carrier) / sndrt;
+            let sig = Math.sin(cP) * env * 0.16;
+            mix(start + i, sig * (1 - pan), sig * pan);
+        }
+    };
+    fmChime(1.8, 523.25, 0.25);
+    fmChime(3.2, 659.25, 0.75);
+    fmChime(5.4, 783.99, 0.30);
+    fmChime(6.6, 987.77, 0.70);
+
+    // 5. SILKY HIGH-FREQUENCY BELLS + CONVOLUTION ECHO (Interlaced at 2.8s & 6.2s)
+    let addShimmerConv = (startSec, baseFreq) => {
+        let start = (startSec * sndrt) | 0;
+        let dur = (sndrt * 1.6) | 0;
+        let dry = new Float32Array(dur);
+        let p1 = 0, p2 = 0;
+
+        for (let i = 0; i < dur; i++) {
+            let t = i / sndrt;
+            let env = Math.sin(Math.min(1, t * 25) * Math.PI * 0.5) * Math.exp(-t * 3.0);
+            p1 += (TWO_PI * baseFreq) / sndrt;
+            p2 += (TWO_PI * baseFreq * 1.5) / sndrt;
+            dry[i] = (Math.sin(p1) * 0.08 + Math.sin(p2) * 0.04) * env;
+        }
+
+        let taps = [0.06, 0.13, 0.21, 0.30].map(s => (s * sndrt) | 0);
+        for (let i = 0; i < dur; i++) {
+            let wet = 0;
+            for (let k = 0; k < taps.length; k++) {
+                if (i >= taps[k]) wet += dry[i - taps[k]] * (0.45 / (k + 1));
+            }
+            mix(start + i, dry[i] + wet * 0.7, dry[i] + wet * 1.1);
+        }
+    };
+    addShimmerConv(2.8, 1567.98);
+    addShimmerConv(6.2, 2093.00);
+
+    // 6. GRANULAR SYNTHESIS CLOUD (Clearly audible upper-octave texture)
+    let addGranularCloud = () => {
+        // Higher frequencies (C5, E5, G5, B5) so they cut cleanly above the bass and pad
+        let srcLen = (sndrt * 0.12) | 0;
+        let src = new Float32Array(srcLen);
+        let freqs = [523.25, 659.25, 783.99, 987.77];
+        for (let i = 0; i < srcLen; i++) {
+            let t = i / sndrt;
+            let s = 0;
+            for (let f of freqs) s += Math.sin(TWO_PI * f * t);
+            src[i] = s * 0.25;
+        }
+
+        // Longer 110ms window so each grain has time to bloom
+        let grainLen = (sndrt * 0.11) | 0;
+        let win = new Float32Array(grainLen);
+        for (let i = 0; i < grainLen; i++) {
+            win[i] = 0.5 * (1 - Math.cos((TWO_PI * i) / (grainLen - 1)));
+        }
+
+        // 90 grains with higher gain (0.28) and wider stereo bounce
+        let pitches = [1.0, 1.5, 2.0, 3.0];
+        for (let g = 0; g < 90; g++) {
+            let startSec = 0.1 + (g / 90) * 7.6 + (Math.random() * 0.08 - 0.04);
+            let startIdx = (startSec * sndrt) | 0;
+            let speed = pitches[(Math.random() * pitches.length) | 0];
+            let pan = (g % 2 === 0) ? 0.15 : 0.85; // Alternating left/right bounce
+            let readPos = Math.random() * (srcLen * 0.5);
+
+            for (let i = 0; i < grainLen; i++) {
+                let idx = (readPos + i * speed) % srcLen;
+                let sample = src[idx | 0] * win[i] * 0.2; // Boosted from 0.08 to 0.28
+                mix(startIdx + i, sample * (1 - pan), sample * pan);
+            }
+        }
+    };
+    addGranularCloud();
+
+    // AUTOMATIC PEAK NORMALIZER: Locks max volume at a gentle 0.35
+    let peak = 0.001;
+    for (let i = 0; i < len; i++) {
+        let aL = Math.abs(L[i]), aR = Math.abs(R[i]);
+        if (aL > peak) peak = aL;
+        if (aR > peak) peak = aR;
+    }
+    let scale = 0.7 / peak;
+    for (let i = 0; i < len; i++) {
+        L[i] *= scale;
+        R[i] *= scale;
+    }
+
+    return sb;
+};
+
+
+screenTOstrtch = function()
+{
+    let w = canvas.width;
+    let h = canvas.height;
+    return Math.pow(2,audlvl)*audlvl*(w/h)*Math.pow(slidersV[0]*wavstr,2);
+}
+screenZoom = function(z)
+{
+    if(audioCtx == null) return;
+    let apt = audioCtx.currentTime-sndAct;
+    if(audioCtx != null && audioFB != null && myAudioNode == null) apt = slidersV[audioSldID]*audioFB.duration;
+    //apt = apt + (apt-audioShowPos);
+    audioShowPos = apt + z*z * (audioShowPos-apt);
+    audioWUp = true;
+}
+inibutton = function()
+{
+    startText = document.createElement("div");
+
+    startText.textContent = "CLICK TO START";
+
+    Object.assign(startText.style, {
+      position: "fixed",
+      inset: "0",
+      display: "flex",
+      justifyContent: "center",
+      alignItems: "center",
+      textAlign: "center",
+      color: "#AAAAAA",
+      fontFamily: "Arial, sans-serif",
+      fontSize: "clamp(32px, 10vw, 120px)",
+      fontWeight: "900",
+      lineHeight: "1.1",
+      padding: "5vw",
+      boxSizing: "border-box",
+      width: "100%",
+      height: "100%",
+      cursor: "pointer",
+      userSelect: "none",
+      zIndex: "9999"
+    });
+    return startText;
+};
+
+render = function()
+{
+    let audioCtxcurrentTime = 0;
+    if(audioCtx != null){audioCtxcurrentTime = audioCtx.currentTime;}
+    requestAnimationFrame(render);
+    //update time
+    {
+        let timN = performance.now();
+        let timD = (timN-timPre)*.001;
+        timPre = timN;
+        if(timNow<0) {timNow  = 0;}
+        else         {timNow += timD;}
+        if(timFrm<0) {timFrm  = 0;}
+        else         {timFrm += 1;}
+    }
+    //update UniformStruct
+    {
+        let apt = audioCtxcurrentTime-sndAct;
+        if(audioCtx != null && audioFB != null && myAudioNode == null) apt = slidersV[audioSldID]*audioFB.duration;
+        let t = screenTOstrtch();
+        let f = sndRt * (apt-audioShowPos) / t;
+        let u = f<0 || f>=1; //sound show needle is outside screen
+        if(u) audioShowPos = Math.max(0, audioShowPos+Math.floor(f)*t/sndRt);
+        audioWUp = audioWUp || u;
+        if(audioCtx != null && audioFB != null)// && audioWUp)
+        {
+            slidersV[audioSldID] = apt/audioFB.duration;
+            slidersV[audioSldID] = Math.min(1, slidersV[audioSldID]);
+            slidersE[audioSldID].value = String(Math.floor(slidersV[audioSldID] * Number(slidersE[audioSldID].max)));
+        }
+        
+        let uniformD  = new ArrayBuffer(uniformZ*4);
+        let uniformDf = new Float32Array(uniformD);
+        let uniformDi = new   Int32Array(uniformD);
+        let w = 0;
+        for (let i = 0; i < cnvsMouse.length; i++){uniformDf[w] = cnvsMouse[i]; w++;}
+        for (let i = 0; i <  slidersV.length; i++){uniformDf[w] =  slidersV[i]; w++;}
+        uniformDf[w] = sndRt * apt;                                             w++;
+        uniformDf[w] = sndRt * audioShowPos;                                    w++;
+        uniformDi[w] = buffGPUsoundFilesize/8;                                  w++;
+        gpuDev.queue.writeBuffer(buffGPUuniform, 0, uniformD);
+    }
+    let view      = context.getCurrentTexture().createView();
+    let bindGroup = gpuDev.createBindGroup({
+        layout: bindGroupLayout0,
+        entries: [
+            { binding: 0, resource: { buffer: buffGPUuniform    } },
+            { binding: 1, resource: { buffer: buffGPUcompute[0] } },
+            { binding: 2, resource: { buffer: buffGPUcompute[1] } },
+            { binding: 3, resource: { buffer: buffGPUsoundSRC   } },
+            { binding: 4, resource: view                          },
+            { binding: 5, resource: textureFileView               },
+            { binding: 6, resource: { buffer: buffGPUsoundFile  } },
+        ],
+    });
+    //run compute shaders
+    //if(computePipelinesByID.length != 0 || computePipelinesOByID.length != 0)
+    {
+        commandEncoder = gpuDev.createCommandEncoder();
+        passEncoderCompute = commandEncoder.beginComputePass();
+        passEncoderCompute.setBindGroup(0, bindGroup);
+        for(let j = 0; j<computePipelinesOByID.length && audioFUp; j++)
+        {
+            let i = computePipelinesOByID[j];
+            let wgz1 = computeDWGsizes[i][0];
+            let wgz2 = computeDWGsizes[i][1];
+            let wgz3 = computeDWGsizes[i][2];
+            if( wgz1==0 || wgz2==0 || wgz3==0){
+                wgz1 = Math.ceil(canvas.width /computeWGsizes[i][0]);
+                wgz2 = Math.ceil(canvas.height/computeWGsizes[i][1]);
+                wgz3 = 1;
+            }
+            passEncoderCompute.setPipeline(computePipelines[i]);
+            passEncoderCompute.dispatchWorkgroups(wgz1,wgz2,wgz3);
+        }   audioFUp = false;
+        for(let j = 0; j<computePipelines1ByID.length && audioWUp; j++)
+        {
+            let i = computePipelines1ByID[j];
+            let wgz1 = computeDWGsizes[i][0];
+            let wgz2 = computeDWGsizes[i][1];
+            let wgz3 = computeDWGsizes[i][2];
+            if( wgz1==0 || wgz2==0 || wgz3==0){
+                wgz1 = Math.ceil(canvas.width /computeWGsizes[i][0]);
+                wgz2 = Math.ceil(canvas.height/computeWGsizes[i][1]);
+                wgz3 = 1;
+            }
+            passEncoderCompute.setPipeline(computePipelines[i]);
+            passEncoderCompute.dispatchWorkgroups(wgz1,wgz2,wgz3);
+        }   audioWUp = false;
+        for(let j = 0; j<computePipelines2ByID.length; j++)
+        {
+            let i = computePipelines2ByID[j];
+            let wgz1 = computeDWGsizes[i][0];
+            let wgz2 = computeDWGsizes[i][1];
+            let wgz3 = computeDWGsizes[i][2];
+            if( wgz1==0 || wgz2==0 || wgz3==0){
+                wgz1 = Math.ceil(canvas.width /computeWGsizes[i][0]);
+                wgz2 = Math.ceil(canvas.height/computeWGsizes[i][1]);
+                wgz3 = 1;
+            }
+            passEncoderCompute.setPipeline(computePipelines[i]);
+            passEncoderCompute.dispatchWorkgroups(wgz1,wgz2,wgz3);
+        }
+        passEncoderCompute.end();
+        gpuDev.queue.submit([commandEncoder.finish()]);
+    }
+};
+    </script>
+</body>
+</html>
