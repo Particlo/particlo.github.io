@@ -241,7 +241,7 @@ fn render(@builtin(global_invocation_id) id3_3 : vec3<u32>)
         j_2 = j_2 + 1.0f;
         edv_0 = edv_1;
     }
-    B2_0[i32(0)].col_0[_S14 + id3_3.y * width_0] = vec2<f32>(length(sm1_0), length(sm2_0)) / vec2<f32>(10.0f) / vec2<f32>(edv_0) * vec2<f32>(js_0) * vec2<f32>(stp_1) * vec2<f32>(0.00999999977648258f);
+    B2_0[i32(0)].col_0[_S14 + id3_3.y * width_0] = vec2<f32>(length(sm1_0), length(sm2_0)) / vec2<f32>(10.0f) / vec2<f32>(edv_0) * vec2<f32>(js_0) * vec2<f32>(stp_1) * vec2<f32>(0.00999999977648258f)/sqrt(U_0.sliders_0.x);
     return;
 }
 
@@ -444,7 +444,7 @@ start = function()
     //slddiv.style.gap            = "0px";
     document.body.appendChild(slddiv);
     let res = Math.pow(2,16);
-    slidersV = new Float64Array([.3,.5,0,0]);
+    slidersV = new Float64Array([.3,.2,0,0]);
     slidersE = new Array(slidersV.length);
     for (let i = 0; i < slidersV.length; i++)
     {
